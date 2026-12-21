@@ -2,7 +2,7 @@
  * WHOLE HARBOR WELLNESS — CENTRAL TEST VARIABLES
  * Reads Vite environment variables.
  * In development (DEV), safe test-mode defaults let local previews run out of the box.
- * Production builds never enable test/demo mode.
+ * Deployed builds default to live production mode unless explicitly opted in via env vars.
  */
 
 const env = import.meta.env || ({} as ImportMetaEnv);
@@ -31,7 +31,6 @@ export const TEST_VARS = {
 } as const;
 
 export const demoModeEnabled =
-  isDev &&
   TEST_VARS.appMode === 'test' &&
   TEST_VARS.authMode === 'test' &&
   TEST_VARS.enableTestSeed;
