@@ -281,8 +281,22 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ navigate
   // Modals
   const [inspectingOrder, setInspectingOrder] = useState<Order | null>(null);
   const [reviewingPartner, setReviewingPartner] = useState<Partner | null>(null);
+  const [partnerModalTab, setPartnerModalTab] = useState<'profile' | 'page'>('profile');
   const [partnerAdminNotes, setPartnerAdminNotes] = useState('');
+  const [partnerEditName, setPartnerEditName] = useState('');
+  const [partnerEditContact, setPartnerEditContact] = useState('');
+  const [partnerEditEmail, setPartnerEditEmail] = useState('');
+  const [partnerEditPhone, setPartnerEditPhone] = useState('');
+  const [partnerEditCategory, setPartnerEditCategory] = useState('Longevity Clinic');
+  const [partnerEditLocation, setPartnerEditLocation] = useState('');
+  const [partnerEditAddress, setPartnerEditAddress] = useState('');
+  const [partnerEditWebsite, setPartnerEditWebsite] = useState('');
+  const [partnerEditSlug, setPartnerEditSlug] = useState('');
+  const [partnerEditLogoUrl, setPartnerEditLogoUrl] = useState('');
+  const [partnerEditCommission, setPartnerEditCommission] = useState(25);
+  const [partnerEditDiscount, setPartnerEditDiscount] = useState(15);
   const [partnerReviewCategories, setPartnerReviewCategories] = useState<ProductCategoryType[]>([]);
+  const [partnerEditFeaturedProducts, setPartnerEditFeaturedProducts] = useState<string[]>([]);
   const [partnerLandingVisible, setPartnerLandingVisible] = useState<boolean>(true);
   const [partnerLandingHeadline, setPartnerLandingHeadline] = useState('');
   const [partnerReviewDescription, setPartnerReviewDescription] = useState('');
@@ -296,6 +310,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ navigate
   const [newPartnerPhone, setNewPartnerPhone] = useState('');
   const [newPartnerCategory, setNewPartnerCategory] = useState('Longevity Clinic');
   const [newPartnerLocation, setNewPartnerLocation] = useState('');
+  const [newPartnerAddress, setNewPartnerAddress] = useState('');
+  const [newPartnerWebsite, setNewPartnerWebsite] = useState('');
+  const [newPartnerSlug, setNewPartnerSlug] = useState('');
+  const [newPartnerLogoUrl, setNewPartnerLogoUrl] = useState('');
+  const [newPartnerHeadline, setNewPartnerHeadline] = useState('');
+  const [newPartnerVisible, setNewPartnerVisible] = useState(true);
   const [newPartnerStatus, setNewPartnerStatus] = useState<PartnerStatus>('APPROVED');
   const [newPartnerCommission, setNewPartnerCommission] = useState(25);
   const [newPartnerDiscount, setNewPartnerDiscount] = useState(15);
@@ -758,54 +778,167 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ navigate
     }
   };
 
+  const sanitizePartnerSlug = (value: string) =>
+    value
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)+/g, '');
+
   const handleSavePartnerStorefrontDetails = async () => {
     if (!reviewingPartner) return;
+    if (!partnerEditName.trim() || !partnerEditEmail.trim()) {
+      setAdminSaveNotice({
+        kind: 'error',
+        message: 'Partner name and email are required.'
+      });
+      return;
+    }
+
+    const cleanedSlug = sanitizePartnerSlug(partnerEditSlug || partnerEditName);
+    if (!cleanedSlug) {
+      setAdminSaveNotice({
+        kind: 'error',
+        message: 'Enter a valid storefront URL slug using letters and numbers.'
+      });
+      return;
+    }
+    const slugConflict = partners.some(
+      (p) => p.id !== reviewingPartner.id && p.slug.toLowerCase() === cleanedSlug
+    );
+    if (slugConflict) {
+      setAdminSaveNotice({
+        kind: 'error',
+        message: `The storefront URL "/partner/${cleanedSlug}" is already used by another partner.`
+      });
+      return;
+    }
+
+    if (partnerEditWebsite.trim() && !isSafeMediaOrLinkUrl(partnerEditWebsite.trim())) {
+      setAdminSaveNotice({
+        kind: 'error',
+        message: 'Website URL must start with https:// or http://.'
+      });
+      return;
+    }
+
+    if (partnerEditLogoUrl.trim() && !isSafeMediaOrLinkUrl(partnerEditLogoUrl.trim())) {
+      setAdminSaveNotice({
+        kind: 'error',
+        message: 'Logo URL must be a valid https://, /path, or uploaded image.'
+      });
+      return;
+    }
+
     setSavingPartnerReview(true);
     try {
+      const commissionClamped = Math.min(100, Math.max(0, Number(partnerEditCommission) || 0)) / 100;
+      const discountClamped = Math.min(100, Math.max(0, Number(partnerEditDiscount) || 0)) / 100;
+
       const updates: Partial<Partner> = {
+        name: partnerEditName.trim(),
+        businessName: partnerEditName.trim(),
+        contactPerson: partnerEditContact.trim() || partnerEditName.trim(),
+        email: partnerEditEmail.trim().toLowerCase(),
+        phone: partnerEditPhone.trim(),
+        category: partnerEditCategory,
+        location: partnerEditLocation.trim(),
+        address: partnerEditAddress.trim(),
+        website: partnerEditWebsite.trim(),
+        slug: cleanedSlug,
+        logoUrl: partnerEditLogoUrl.trim(),
+        commissionRate: commissionClamped,
+        memberDiscountRate: discountClamped,
         preferredCategories: partnerReviewCategories,
+        featuredProducts: partnerEditFeaturedProducts,
         landingPageVisible: partnerLandingVisible,
-        adminNotes: partnerAdminNotes,
-        ...(partnerLandingHeadline.trim() ? { landingPageHeadline: partnerLandingHeadline.trim() } : {}),
-        ...(partnerReviewDescription.trim() ? { description: partnerReviewDescription.trim() } : {})
+        landingPageHeadline: partnerLandingHeadline.trim(),
+        description: partnerReviewDescription.trim(),
+        adminNotes: partnerAdminNotes
       };
       await dbService.updatePartner(reviewingPartner.id, updates);
       await reloadData();
       setReviewingPartner((prev) => (prev ? { ...prev, ...updates } : null));
+      setPartnerEditSlug(cleanedSlug);
       setAdminSaveNotice({
         kind: 'success',
-        message: `Storefront visibility & copy saved for ${reviewingPartner.name}.`
+        message: `Partner profile & storefront page saved for ${updates.name}.`
       });
     } catch (err) {
       setAdminSaveNotice({
         kind: 'error',
-        message: err instanceof Error ? err.message : 'Failed to save partner storefront settings.'
+        message: err instanceof Error ? err.message : 'Failed to save partner details.'
       });
     } finally {
       setSavingPartnerReview(false);
     }
   };
 
-  function openPartnerReviewModal(partner: Partner) {
+  function openPartnerReviewModal(partner: Partner, initialTab: 'profile' | 'page' = 'profile') {
     setReviewingPartner(partner);
+    setPartnerModalTab(initialTab);
     setPartnerAdminNotes(partner.adminNotes || '');
+    setPartnerEditName(partner.name || '');
+    setPartnerEditContact(partner.contactPerson || '');
+    setPartnerEditEmail(partner.email || '');
+    setPartnerEditPhone(partner.phone || '');
+    setPartnerEditCategory(partner.category || 'Longevity Clinic');
+    setPartnerEditLocation(partner.location || '');
+    setPartnerEditAddress(partner.address || '');
+    setPartnerEditWebsite(partner.website || '');
+    setPartnerEditSlug(partner.slug || '');
+    setPartnerEditLogoUrl(partner.logoUrl || '');
+    setPartnerEditCommission(Math.round((partner.commissionRate ?? 0.25) * 100));
+    setPartnerEditDiscount(Math.round((partner.memberDiscountRate ?? 0.15) * 100));
     setPartnerReviewCategories(partner.preferredCategories || []);
+    setPartnerEditFeaturedProducts(partner.featuredProducts || []);
     setPartnerLandingVisible(partner.landingPageVisible !== false);
     setPartnerLandingHeadline(partner.landingPageHeadline || '');
     setPartnerReviewDescription(partner.description || '');
   }
 
+  const handlePartnerLogoUpload = async (
+    file: File | undefined,
+    target: 'new' | 'edit'
+  ) => {
+    if (!file) return;
+    try {
+      const { dataUrl } = await compressImageFile(file, 360, 0.85);
+      if (target === 'new') {
+        setNewPartnerLogoUrl(dataUrl);
+      } else {
+        setPartnerEditLogoUrl(dataUrl);
+      }
+    } catch (err) {
+      setAdminSaveNotice({
+        kind: 'error',
+        message: err instanceof Error ? err.message : 'Unable to process uploaded logo image.'
+      });
+    }
+  };
+
   const handleCreateNewPartner = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newPartnerName.trim() || !newPartnerEmail.trim()) return;
+    if (newPartnerWebsite.trim() && !isSafeMediaOrLinkUrl(newPartnerWebsite.trim())) {
+      setAdminSaveNotice({
+        kind: 'error',
+        message: 'Website URL must start with https:// or http://.'
+      });
+      return;
+    }
+    if (newPartnerLogoUrl.trim() && !isSafeMediaOrLinkUrl(newPartnerLogoUrl.trim())) {
+      setAdminSaveNotice({
+        kind: 'error',
+        message: 'Logo URL must be a valid https://, /path, or uploaded image.'
+      });
+      return;
+    }
     setSavingNewPartner(true);
     setAdminSaveNotice(null);
     let saved = false;
     try {
-      const slugBase = newPartnerName
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/(^-|-$)/g, '');
+      const slugBase = sanitizePartnerSlug(newPartnerSlug || newPartnerName);
       const uniqueSlug = partners.some((p) => p.slug === slugBase)
         ? `${slugBase}-${Date.now().toString().slice(-4)}`
         : slugBase || `partner-${Date.now().toString().slice(-4)}`;
@@ -820,12 +953,17 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ navigate
         phone: newPartnerPhone.trim() || undefined,
         category: newPartnerCategory,
         location: newPartnerLocation.trim() || 'United States',
+        address: newPartnerAddress.trim() || undefined,
+        website: newPartnerWebsite.trim() || undefined,
+        logoUrl: newPartnerLogoUrl.trim() || undefined,
+        landingPageHeadline: newPartnerHeadline.trim() || undefined,
+        landingPageVisible: newPartnerVisible,
         description:
           newPartnerDescription.trim() ||
           `Authorized Whole Harbor Wellness partner specializing in ${newPartnerCategory.toLowerCase()} optimization.`,
         status: newPartnerStatus,
-        commissionRate: Number(newPartnerCommission) / 100,
-        memberDiscountRate: Number(newPartnerDiscount) / 100,
+        commissionRate: Math.min(100, Math.max(0, Number(newPartnerCommission) || 0)) / 100,
+        memberDiscountRate: Math.min(100, Math.max(0, Number(newPartnerDiscount) || 0)) / 100,
         preferredCategories: ['metabolic', 'recovery', 'longevity'],
         createdAt: new Date().toISOString()
       });
@@ -837,11 +975,17 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ navigate
       setNewPartnerEmail('');
       setNewPartnerPhone('');
       setNewPartnerLocation('');
+      setNewPartnerAddress('');
+      setNewPartnerWebsite('');
+      setNewPartnerSlug('');
+      setNewPartnerLogoUrl('');
+      setNewPartnerHeadline('');
+      setNewPartnerVisible(true);
       setNewPartnerDescription('');
       await reloadData();
       setAdminSaveNotice({
         kind: 'success',
-        message: `${createdPartner.name} was saved to the partner records.`
+        message: `${createdPartner.name} was added to the partner records.`
       });
     } catch (err) {
       console.error('Failed to save partner record:', err);
@@ -2172,10 +2316,17 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ navigate
                             <div className="flex items-center justify-end gap-2">
                               <button
                                 type="button"
-                                onClick={() => openPartnerReviewModal(p)}
+                                onClick={() => openPartnerReviewModal(p, 'profile')}
                                 className="px-3 py-1.5 rounded-lg bg-[#0c2340] text-white text-[11px] font-semibold hover:bg-[#c5a059] transition-colors cursor-pointer"
                               >
-                                Review
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openPartnerReviewModal(p, 'page')}
+                                className="px-2.5 py-1.5 rounded-lg bg-white border border-[#dfd7c7] text-[#0c2340] text-[11px] font-semibold hover:border-[#c5a059] transition-colors cursor-pointer"
+                              >
+                                Edit Page
                               </button>
                               <select
                                 value={p.status}
@@ -2649,32 +2800,74 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ navigate
                     Launch dedicated clinic microsites, copy tracked referral links, or configure featured product categories.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => navigate('partners')}
-                  className="h-10 px-4 rounded-xl bg-white border border-[#dfd7c7] hover:border-[#c5a059] text-xs font-semibold text-[#0c2340] flex items-center gap-1.5 cursor-pointer"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 text-[#c5a059]" />
-                  <span>Open Public Ecosystem</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={openAddPartnerModal}
+                    className="h-10 px-4 rounded-xl bg-[#0c2340] hover:bg-[#c5a059] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Partner</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('partners')}
+                    className="h-10 px-4 rounded-xl bg-white border border-[#dfd7c7] hover:border-[#c5a059] text-xs font-semibold text-[#0c2340] flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-[#c5a059]" />
+                    <span>Open Public Ecosystem</span>
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                 {partners.map((pt) => {
                   const shareUrl = `${window.location.origin}/partner/${pt.slug}`;
+                  const isVisible = pt.landingPageVisible !== false;
                   return (
                     <div key={pt.id} className="bg-white border border-[#dfd7c7] rounded-2xl p-5 flex flex-col justify-between gap-4">
                       <div className="space-y-2">
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-mono text-[11px] font-bold text-[#c5a059]">{pt.partnerId}</span>
-                          <span className="text-[10px] font-bold uppercase text-[#5a6b7c]">{pt.status}</span>
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
+                                isVisible
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : 'bg-amber-50 text-amber-800 border border-amber-200'
+                              }`}
+                            >
+                              {isVisible ? 'Page Live' : 'Hidden'}
+                            </span>
+                            <span className="text-[10px] font-bold uppercase text-[#5a6b7c]">{pt.status}</span>
+                          </div>
                         </div>
-                        <h3 className="font-serif text-xl font-bold text-[#0c2340]">{pt.name}</h3>
+                        <div className="flex items-center gap-3">
+                          {pt.logoUrl && (
+                            <img
+                              src={pt.logoUrl}
+                              alt={pt.name}
+                              className="w-10 h-10 rounded-xl object-contain bg-[#f6f4ee] border border-[#dfd7c7] p-1 shrink-0"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <h3 className="font-serif text-xl font-bold text-[#0c2340] truncate">{pt.name}</h3>
+                            <p className="text-[11px] font-mono text-[#5a6b7c] truncate">/partner/{pt.slug}</p>
+                          </div>
+                        </div>
+                        {pt.landingPageHeadline && (
+                          <p className="text-xs font-semibold text-[#c5a059] line-clamp-1">{pt.landingPageHeadline}</p>
+                        )}
                         <p className="text-xs text-[#5a6b7c] line-clamp-2">{pt.description}</p>
                         <div className="text-[11px] text-[#0c2340] pt-1">
                           Commission: <strong>{(pt.commissionRate * 100).toFixed(0)}%</strong> · Member VIP Discount:{' '}
                           <strong>{(pt.memberDiscountRate * 100).toFixed(0)}%</strong>
                         </div>
+                        {pt.featuredProducts && pt.featuredProducts.length > 0 && (
+                          <div className="text-[10px] text-[#5a6b7c]">
+                            Curated products selected: <strong className="text-[#0c2340]">{pt.featuredProducts.length}</strong>
+                          </div>
+                        )}
                       </div>
 
                       <div className="pt-3 border-t border-[#dfd7c7] flex flex-wrap items-center gap-2">
@@ -2696,10 +2889,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ navigate
                         </button>
                         <button
                           type="button"
-                          onClick={() => openPartnerReviewModal(pt)}
+                          onClick={() => openPartnerReviewModal(pt, 'page')}
                           className="py-2 px-3 rounded-xl bg-white border border-[#dfd7c7] hover:border-[#0c2340] text-[#0c2340] text-xs font-semibold cursor-pointer"
                         >
-                          Configure
+                          Edit Page
                         </button>
                       </div>
                     </div>
@@ -5032,6 +5225,87 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ navigate
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[#5a6b7c] font-medium mb-1">Storefront Slug (Optional)</label>
+                  <input
+                    type="text"
+                    placeholder="auto-generated-from-name"
+                    value={newPartnerSlug}
+                    onChange={(e) => setNewPartnerSlug(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg bg-white border border-[#dfd7c7] font-mono text-[#0c2340]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#5a6b7c] font-medium mb-1">Website URL (Optional)</label>
+                  <input
+                    type="url"
+                    placeholder="https://clinic.com"
+                    value={newPartnerWebsite}
+                    onChange={(e) => setNewPartnerWebsite(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg bg-white border border-[#dfd7c7] text-[#0c2340]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[#5a6b7c] font-medium mb-1">Street Address (Optional)</label>
+                  <input
+                    type="text"
+                    placeholder="100 Wellness Way, Suite 400"
+                    value={newPartnerAddress}
+                    onChange={(e) => setNewPartnerAddress(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg bg-white border border-[#dfd7c7] text-[#0c2340]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#5a6b7c] font-medium mb-1">Custom Storefront Headline</label>
+                  <input
+                    type="text"
+                    placeholder="Curated protocols for your community"
+                    value={newPartnerHeadline}
+                    onChange={(e) => setNewPartnerHeadline(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg bg-white border border-[#dfd7c7] text-[#0c2340]"
+                  />
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-[#f6f4ee] border border-[#dfd7c7] space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-[#5a6b7c] font-medium">Partner Logo (URL or Upload)</label>
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-[#dfd7c7] hover:border-[#c5a059] text-[11px] font-semibold text-[#0c2340] cursor-pointer">
+                    <Upload className="w-3.5 h-3.5 text-[#c5a059]" />
+                    <span>Upload Logo</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        void handlePartnerLogoUpload(e.target.files?.[0], 'new');
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
+                <input
+                  type="text"
+                  placeholder="https://... or /images/..."
+                  value={newPartnerLogoUrl}
+                  onChange={(e) => setNewPartnerLogoUrl(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-white border border-[#dfd7c7] text-[#0c2340]"
+                />
+                <label className="flex items-center gap-2 text-[11px] font-semibold text-[#0c2340] cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={newPartnerVisible}
+                    onChange={(e) => setNewPartnerVisible(e.target.checked)}
+                    className="accent-[#0c2340]"
+                  />
+                  <span>Publish partner storefront page immediately</span>
+                </label>
+              </div>
+
               <div>
                 <label className="block text-[#5a6b7c] font-medium mb-1">Storefront Overview</label>
                 <textarea
@@ -5082,19 +5356,19 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ navigate
           >
             <div className="shrink-0 flex justify-between items-start border-b border-[#dfd7c7] bg-[#f6f4ee] px-5 sm:px-7 py-4 gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                {reviewingPartner.logoUrl && (
+                {partnerEditLogoUrl && isSafeMediaOrLinkUrl(partnerEditLogoUrl) && (
                   <img
-                    src={reviewingPartner.logoUrl}
-                    alt={reviewingPartner.name}
+                    src={partnerEditLogoUrl}
+                    alt={partnerEditName || reviewingPartner.name}
                     className="w-12 h-12 rounded-xl object-contain bg-white border border-[#dfd7c7] p-1 shrink-0"
                   />
                 )}
                 <div className="min-w-0">
                   <span className="text-[10px] uppercase font-bold tracking-widest text-[#c5a059] block truncate">
-                    Partner Application Review · {reviewingPartner.partnerId}
+                    Edit Partner &amp; Storefront · {reviewingPartner.partnerId}
                   </span>
                   <h3 className="font-serif text-xl sm:text-2xl font-bold text-[#0c2340] mt-0.5 truncate">
-                    {reviewingPartner.name}
+                    {partnerEditName || reviewingPartner.name}
                   </h3>
                   <p className="text-[11px] text-[#5a6b7c]">
                     Submitted {new Date(reviewingPartner.createdAt).toLocaleString()}
@@ -5104,135 +5378,354 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ navigate
               <button
                 type="button"
                 onClick={() => setReviewingPartner(null)}
-                aria-label="Close review modal"
+                aria-label="Close partner editor"
                 className="w-10 h-10 rounded-full bg-white border border-[#dfd7c7] hover:border-[#0c2340] text-[#5a6b7c] hover:text-[#0c2340] flex items-center justify-center cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
+            {/* Modal Section Tabs */}
+            <div className="shrink-0 px-5 sm:px-7 pt-3 bg-white border-b border-[#dfd7c7] flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPartnerModalTab('profile')}
+                className={`px-3.5 py-2 text-[11px] font-bold uppercase tracking-wider border-b-2 transition-colors cursor-pointer ${
+                  partnerModalTab === 'profile'
+                    ? 'border-[#c5a059] text-[#0c2340]'
+                    : 'border-transparent text-[#5a6b7c] hover:text-[#0c2340]'
+                }`}
+              >
+                Partner Details &amp; Rates
+              </button>
+              <button
+                type="button"
+                onClick={() => setPartnerModalTab('page')}
+                className={`px-3.5 py-2 text-[11px] font-bold uppercase tracking-wider border-b-2 transition-colors cursor-pointer ${
+                  partnerModalTab === 'page'
+                    ? 'border-[#c5a059] text-[#0c2340]'
+                    : 'border-transparent text-[#5a6b7c] hover:text-[#0c2340]'
+                }`}
+              >
+                Storefront Page Editor
+              </button>
+            </div>
+
             <div className="flex-1 overflow-y-auto p-5 sm:p-7 space-y-5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#f6f4ee] p-4 rounded-2xl border border-[#dfd7c7]">
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-[#5a6b7c] block">Owner / Contact</span>
-                  <span className="font-semibold text-[#0c2340]">{reviewingPartner.contactPerson}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-[#5a6b7c] block">Email &amp; Phone</span>
-                  <span className="font-semibold text-[#0c2340]">{reviewingPartner.email} · {reviewingPartner.phone || '—'}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-[#5a6b7c] block">Business Type</span>
-                  <span className="font-semibold text-[#0c2340]">{reviewingPartner.category}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-[#5a6b7c] block">Location</span>
-                  <span className="font-semibold text-[#0c2340]">{reviewingPartner.location || reviewingPartner.address || '—'}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-[#5a6b7c] block">Website</span>
-                  <span className="font-semibold text-[#c5a059] break-all">{reviewingPartner.website || '—'}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-[#5a6b7c] block">Member Base</span>
-                  <span className="font-semibold text-[#0c2340]">{reviewingPartner.memberBaseSize || '—'}</span>
-                </div>
-              </div>
-
-              <div className="space-y-3">
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-[#5a6b7c] block">Wellness Services</span>
-                  <p className="p-3 rounded-xl bg-white border border-[#dfd7c7] text-[#0c2340] mt-1">
-                    {reviewingPartner.currentWellnessServices || reviewingPartner.description || '—'}
-                  </p>
-                </div>
-              </div>
-
-              <div>
-                <span className="block text-[10px] uppercase font-bold text-[#5a6b7c] mb-1.5">
-                  Featured Wellness Categories on Storefront
-                </span>
-                <div className="flex flex-wrap gap-2">
-                  {(['metabolic', 'cellular', 'recovery', 'longevity', 'stacks'] as ProductCategoryType[]).map((cat) => {
-                    const selected = partnerReviewCategories.includes(cat);
-                    return (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() =>
-                          setPartnerReviewCategories((prev) =>
-                            prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat]
-                          )
-                        }
-                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
-                          selected ? 'bg-[#0c2340] text-white border-[#0c2340]' : 'bg-white text-[#5a6b7c] border-[#dfd7c7]'
-                        }`}
+              {partnerModalTab === 'profile' ? (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#f6f4ee] p-4 rounded-2xl border border-[#dfd7c7]">
+                    <div>
+                      <label className="text-[10px] uppercase font-bold text-[#5a6b7c] block mb-1">
+                        Organization / Clinic Name *
+                      </label>
+                      <input
+                        type="text"
+                        value={partnerEditName}
+                        onChange={(e) => setPartnerEditName(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg bg-white border border-[#dfd7c7] text-[#0c2340]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] uppercase font-bold text-[#5a6b7c] block mb-1">
+                        Owner / Primary Contact
+                      </label>
+                      <input
+                        type="text"
+                        value={partnerEditContact}
+                        onChange={(e) => setPartnerEditContact(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg bg-white border border-[#dfd7c7] text-[#0c2340]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] uppercase font-bold text-[#5a6b7c] block mb-1">
+                        Partner Email *
+                      </label>
+                      <input
+                        type="email"
+                        value={partnerEditEmail}
+                        onChange={(e) => setPartnerEditEmail(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg bg-white border border-[#dfd7c7] text-[#0c2340]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] uppercase font-bold text-[#5a6b7c] block mb-1">
+                        Phone Number
+                      </label>
+                      <input
+                        type="text"
+                        value={partnerEditPhone}
+                        onChange={(e) => setPartnerEditPhone(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg bg-white border border-[#dfd7c7] text-[#0c2340]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] uppercase font-bold text-[#5a6b7c] block mb-1">
+                        Business Category
+                      </label>
+                      <select
+                        value={partnerEditCategory}
+                        onChange={(e) => setPartnerEditCategory(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg bg-white border border-[#dfd7c7] text-[#0c2340]"
                       >
-                        {selected ? '✓ ' : '+ '}
-                        {CATEGORY_LABELS[cat]}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+                        <option value="Longevity Clinic">Longevity Clinic</option>
+                        <option value="Wellness Practice">Wellness Practice</option>
+                        <option value="Fitness Studio">Fitness Studio</option>
+                        <option value="Fitness / Yoga Studio">Fitness / Yoga Studio</option>
+                        <option value="Medical Concierge">Medical Concierge</option>
+                        <option value="Nutrition & Recovery">Nutrition &amp; Recovery</option>
+                        <option value="Medical Spa & Aesthetics">Medical Spa &amp; Aesthetics</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-[10px] uppercase font-bold text-[#5a6b7c] block mb-1">
+                        City / Region
+                      </label>
+                      <input
+                        type="text"
+                        value={partnerEditLocation}
+                        onChange={(e) => setPartnerEditLocation(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg bg-white border border-[#dfd7c7] text-[#0c2340]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] uppercase font-bold text-[#5a6b7c] block mb-1">
+                        Street Address (Shown on Page)
+                      </label>
+                      <input
+                        type="text"
+                        value={partnerEditAddress}
+                        onChange={(e) => setPartnerEditAddress(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg bg-white border border-[#dfd7c7] text-[#0c2340]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] uppercase font-bold text-[#5a6b7c] block mb-1">
+                        Website URL
+                      </label>
+                      <input
+                        type="url"
+                        placeholder="https://clinic.com"
+                        value={partnerEditWebsite}
+                        onChange={(e) => setPartnerEditWebsite(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg bg-white border border-[#dfd7c7] text-[#0c2340]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] uppercase font-bold text-[#5a6b7c] block mb-1">
+                        Commission Rate (%)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={partnerEditCommission}
+                        onChange={(e) => setPartnerEditCommission(Number(e.target.value))}
+                        className="w-full px-3 py-2 rounded-lg bg-white border border-[#dfd7c7] text-[#0c2340]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] uppercase font-bold text-[#5a6b7c] block mb-1">
+                        Member VIP Discount (%)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={partnerEditDiscount}
+                        onChange={(e) => setPartnerEditDiscount(Number(e.target.value))}
+                        className="w-full px-3 py-2 rounded-lg bg-white border border-[#dfd7c7] text-[#0c2340]"
+                      />
+                    </div>
+                  </div>
 
-              <div className="space-y-3 p-4 rounded-2xl bg-[#f6f4ee] border border-[#dfd7c7]">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-[10px] uppercase font-bold text-[#5a6b7c]">
-                    Partner Storefront Visibility &amp; Copy
-                  </span>
-                  <label className="flex items-center gap-2 font-semibold text-[#0c2340] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={partnerLandingVisible}
-                      onChange={(e) => setPartnerLandingVisible(e.target.checked)}
-                      className="accent-[#0c2340]"
+                  <div>
+                    <label className="block text-[10px] uppercase font-bold text-[#5a6b7c] mb-1">
+                      Admin Reviewer Notes (Internal)
+                    </label>
+                    <textarea
+                      rows={3}
+                      placeholder="Add verification notes, follow-up questions, or approval conditions..."
+                      value={partnerAdminNotes}
+                      onChange={(e) => setPartnerAdminNotes(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-white border border-[#dfd7c7] text-[#0c2340]"
                     />
-                    <span>Public Page Visible</span>
-                  </label>
-                </div>
-                <div>
-                  <label className="block text-[10px] uppercase font-bold text-[#5a6b7c] mb-1">
-                    Custom Storefront Headline
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Curated Longevity Protocols for Apex Performance Members"
-                    value={partnerLandingHeadline}
-                    onChange={(e) => setPartnerLandingHeadline(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-white border border-[#dfd7c7] text-[#0c2340]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] uppercase font-bold text-[#5a6b7c] mb-1">
-                    Public Storefront Description
-                  </label>
-                  <textarea
-                    rows={2}
-                    placeholder="Describe this clinic's wellness focus and member benefits..."
-                    value={partnerReviewDescription}
-                    onChange={(e) => setPartnerReviewDescription(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-white border border-[#dfd7c7] text-[#0c2340]"
-                  />
-                </div>
-              </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="space-y-3 p-4 rounded-2xl bg-[#f6f4ee] border border-[#dfd7c7]">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-[10px] uppercase font-bold text-[#5a6b7c]">
+                        Partner Storefront Visibility &amp; Branding
+                      </span>
+                      <label className="flex items-center gap-2 font-semibold text-[#0c2340] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={partnerLandingVisible}
+                          onChange={(e) => setPartnerLandingVisible(e.target.checked)}
+                          className="accent-[#0c2340]"
+                        />
+                        <span>Public Page Visible</span>
+                      </label>
+                    </div>
 
-              <div>
-                <label className="block text-[10px] uppercase font-bold text-[#5a6b7c] mb-1">
-                  Admin Reviewer Notes (Internal)
-                </label>
-                <textarea
-                  rows={2}
-                  placeholder="Add verification notes, follow-up questions, or approval conditions..."
-                  value={partnerAdminNotes}
-                  onChange={(e) => setPartnerAdminNotes(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-white border border-[#dfd7c7] text-[#0c2340]"
-                />
-              </div>
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-[#5a6b7c] mb-1">
+                        Storefront URL Slug
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <span className="px-2.5 py-2 rounded-lg bg-white border border-[#dfd7c7] text-[#5a6b7c] font-mono text-[11px] shrink-0">
+                          /partner/
+                        </span>
+                        <input
+                          type="text"
+                          value={partnerEditSlug}
+                          onChange={(e) => setPartnerEditSlug(e.target.value)}
+                          placeholder="clinic-name"
+                          className="w-full px-3 py-2 rounded-lg bg-white border border-[#dfd7c7] font-mono text-[#0c2340]"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                        <label className="text-[10px] uppercase font-bold text-[#5a6b7c]">
+                          Partner Logo (URL or Upload)
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-[#dfd7c7] hover:border-[#c5a059] text-[10px] font-semibold text-[#0c2340] cursor-pointer">
+                          <Upload className="w-3 h-3 text-[#c5a059]" />
+                          <span>Upload Image</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              void handlePartnerLogoUpload(e.target.files?.[0], 'edit');
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                      </div>
+                      <input
+                        type="text"
+                        placeholder="https://... or /images/..."
+                        value={partnerEditLogoUrl}
+                        onChange={(e) => setPartnerEditLogoUrl(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-white border border-[#dfd7c7] text-[#0c2340]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-[#5a6b7c] mb-1">
+                        Custom Storefront Headline
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Curated Longevity Protocols for Apex Performance Members"
+                        value={partnerLandingHeadline}
+                        onChange={(e) => setPartnerLandingHeadline(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-white border border-[#dfd7c7] text-[#0c2340]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-[#5a6b7c] mb-1">
+                        Public Storefront Description
+                      </label>
+                      <textarea
+                        rows={3}
+                        placeholder="Describe this clinic's wellness focus and member benefits..."
+                        value={partnerReviewDescription}
+                        onChange={(e) => setPartnerReviewDescription(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-white border border-[#dfd7c7] text-[#0c2340]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="block text-[10px] uppercase font-bold text-[#5a6b7c] mb-1.5">
+                      Featured Wellness Categories on Storefront
+                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      {(['metabolic', 'cellular', 'recovery', 'longevity', 'stacks'] as ProductCategoryType[]).map((cat) => {
+                        const selected = partnerReviewCategories.includes(cat);
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() =>
+                              setPartnerReviewCategories((prev) =>
+                                prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat]
+                              )
+                            }
+                            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                              selected ? 'bg-[#0c2340] text-white border-[#0c2340]' : 'bg-white text-[#5a6b7c] border-[#dfd7c7]'
+                            }`}
+                          >
+                            {selected ? '✓ ' : '+ '}
+                            {CATEGORY_LABELS[cat]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <span className="text-[10px] uppercase font-bold text-[#5a6b7c]">
+                        Curated Featured Products on Page (Optional)
+                      </span>
+                      {partnerEditFeaturedProducts.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setPartnerEditFeaturedProducts([])}
+                          className="text-[10px] font-semibold text-[#c5a059] hover:underline cursor-pointer"
+                        >
+                          Clear ({partnerEditFeaturedProducts.length})
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[#5a6b7c] mb-2">
+                      When selected, these exact formulations appear first on this partner&apos;s storefront page. Otherwise, active products matching the featured categories are shown.
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto p-2 rounded-xl bg-[#f6f4ee] border border-[#dfd7c7]">
+                      {products
+                        .filter((pr) => !['DISABLED', 'DRAFT', 'ARCHIVED'].includes(pr.status))
+                        .map((pr) => {
+                          const checked = partnerEditFeaturedProducts.includes(pr.id);
+                          return (
+                            <label
+                              key={pr.id}
+                              className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] cursor-pointer ${
+                                checked
+                                  ? 'bg-[#0c2340] text-white border-[#0c2340]'
+                                  : 'bg-white text-[#0c2340] border-[#dfd7c7]'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setPartnerEditFeaturedProducts((prev) =>
+                                    prev.includes(pr.id)
+                                      ? prev.filter((id) => id !== pr.id)
+                                      : [...prev, pr.id]
+                                  )
+                                }
+                                className="accent-[#c5a059]"
+                              />
+                              <span className="truncate font-medium">{pr.name}</span>
+                            </label>
+                          );
+                        })}
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="shrink-0 px-5 sm:px-7 py-3.5 pb-[calc(14px+env(safe-area-inset-bottom))] border-t border-[#dfd7c7] bg-[#f6f4ee] space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[10px] uppercase font-bold text-[#5a6b7c]">
                   Status: <strong className="text-[#0c2340]">{reviewingPartner.status}</strong>
                 </span>
@@ -5241,14 +5734,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ navigate
                     type="button"
                     disabled={savingPartnerReview}
                     onClick={handleSavePartnerStorefrontDetails}
-                    className="px-3 py-1.5 rounded-xl bg-[#0c2340] text-white hover:bg-[#c5a059] text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                    className="px-4 py-1.5 rounded-xl bg-[#0c2340] text-white hover:bg-[#c5a059] text-[11px] font-semibold cursor-pointer disabled:opacity-50"
                   >
-                    Save Storefront Copy
+                    {savingPartnerReview ? 'Saving...' : 'Save Partner Changes'}
                   </button>
                   <button
                     type="button"
                     onClick={() => {
-                      const slug = reviewingPartner.slug;
+                      const slug = sanitizePartnerSlug(partnerEditSlug) || reviewingPartner.slug;
                       setReviewingPartner(null);
                       navigate('partner-page', slug);
                     }}

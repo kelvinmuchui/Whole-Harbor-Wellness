@@ -19,10 +19,12 @@ export const PartnerLandingView: React.FC<PartnerLandingViewProps> = ({ slug, na
   const { setReferral, addToCart, setIsOpen, activeReferral } = useCart();
 
   useEffect(() => {
+    let active = true;
     const load = async () => {
       setLoading(true);
       try {
         const found = await dbService.getPartnerBySlug(slug);
+        if (!active) return;
         if (found) {
           setPartner(found);
           // Set referral tracking attribution
@@ -38,59 +40,90 @@ export const PartnerLandingView: React.FC<PartnerLandingViewProps> = ({ slug, na
           // Track partner referral page visit
           analyticsService.trackPartnerVisit(found.slug, found.name);
 
-          // Load featured items scoped by partner preferredCategories when specified
+          // Load featured items scoped by explicit featuredProducts first, then preferredCategories
           const [allProds, allProgs] = await Promise.all([
             dbService.getProducts(),
             dbService.getPrograms()
           ]);
+          if (!active) return;
           const activeProds = allProds.filter(
             (p) => !['DISABLED', 'DRAFT', 'ARCHIVED'].includes(p.status)
           );
+          const featuredIds = found.featuredProducts || [];
+          const explicitlyFeatured =
+            featuredIds.length > 0
+              ? activeProds.filter((p) => featuredIds.includes(p.id))
+              : [];
           const preferredCats = found.preferredCategories || [];
           const categoryMatched =
             preferredCats.length > 0
               ? activeProds.filter((p) => preferredCats.includes(p.category))
               : [];
-          setProducts((categoryMatched.length > 0 ? categoryMatched : activeProds).slice(0, 4));
+          const chosen =
+            explicitlyFeatured.length > 0
+              ? explicitlyFeatured
+              : categoryMatched.length > 0
+              ? categoryMatched
+              : activeProds;
+          setProducts(chosen.slice(0, 8));
           setPrograms(allProgs.filter((p) => p.status === 'ACTIVE').slice(0, 2));
+        } else {
+          setPartner(null);
         }
       } catch (err) {
         console.error('Failed to load partner page', err);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
-    load();
+    void load();
+    return () => {
+      active = false;
+    };
   }, [slug]);
 
   useEffect(() => {
-    if (!partner) return;
     let active = true;
     const refreshCatalog = async () => {
       try {
-        const [allProducts, allPrograms] = await Promise.all([
+        const [latestPartner, allProducts, allPrograms] = await Promise.all([
+          dbService.getPartnerBySlug(slug),
           dbService.getProducts(),
           dbService.getPrograms()
         ]);
         if (!active) return;
+        const currentPartner = latestPartner || partner;
+        if (latestPartner) {
+          setPartner(latestPartner);
+        }
+        if (!currentPartner) return;
         const activeProducts = allProducts.filter(
           (product) => !['DISABLED', 'DRAFT', 'ARCHIVED'].includes(product.status)
         );
-        const preferredCategories = partner.preferredCategories || [];
+        const featuredIds = currentPartner.featuredProducts || [];
+        const explicitlyFeatured =
+          featuredIds.length > 0
+            ? activeProducts.filter((product) => featuredIds.includes(product.id))
+            : [];
+        const preferredCategories = currentPartner.preferredCategories || [];
         const matchingProducts =
           preferredCategories.length > 0
             ? activeProducts.filter((product) => preferredCategories.includes(product.category))
             : [];
-        setProducts(
-          (matchingProducts.length > 0 ? matchingProducts : activeProducts).slice(0, 4)
-        );
+        const chosen =
+          explicitlyFeatured.length > 0
+            ? explicitlyFeatured
+            : matchingProducts.length > 0
+            ? matchingProducts
+            : activeProducts;
+        setProducts(chosen.slice(0, 8));
         setPrograms(allPrograms.filter((p) => p.status === 'ACTIVE').slice(0, 2));
       } catch (error) {
         console.error('Failed to refresh partner storefront catalog', error);
       }
     };
     const unsubscribe = dbService.subscribeToCollections(
-      ['products', 'wellness_programs'],
+      ['partners', 'products', 'wellness_programs'],
       () => {
         void refreshCatalog();
       }
@@ -99,7 +132,7 @@ export const PartnerLandingView: React.FC<PartnerLandingViewProps> = ({ slug, na
       active = false;
       unsubscribe();
     };
-  }, [partner]);
+  }, [slug, partner?.id]);
 
   if (loading) {
     return (

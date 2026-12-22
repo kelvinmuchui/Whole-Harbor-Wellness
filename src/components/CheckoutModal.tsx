@@ -43,9 +43,27 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose, n
   const [country, setCountry] = useState<string>('');
   const [medicalConsent, setMedicalConsent] = useState<boolean>(false);
 
+  // Simulated Stripe Test Payment State (in-memory only; never persisted)
+  const [paymentMethod, setPaymentMethod] = useState<'stripe_sim' | 'invoice'>('stripe_sim');
+  const [cardholderName, setCardholderName] = useState<string>(currentUser?.displayName || '');
+  const [cardNumber, setCardNumber] = useState<string>('4242 4242 4242 4242');
+  const [cardExpiry, setCardExpiry] = useState<string>('12/28');
+  const [cardCvc, setCardCvc] = useState<string>('424');
+  const [billingZip, setBillingZip] = useState<string>('10001');
+  const [simProcessingStage, setSimProcessingStage] = useState<string | null>(null);
+  const [simReceipt, setSimReceipt] = useState<{
+    method: 'stripe_sim' | 'invoice';
+    transactionId: string;
+    brand: string;
+    last4: string;
+    paidSimulated: boolean;
+  } | null>(null);
+
   React.useEffect(() => {
     if (!isOpen) {
       setCompletedOrder(null);
+      setSimReceipt(null);
+      setSimProcessingStage(null);
       setCheckoutError(null);
       return;
     }
@@ -53,6 +71,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose, n
       setFullName((prev) => prev || currentUser.displayName || '');
       setEmail((prev) => prev || currentUser.email || '');
       setPhone((prev) => prev || currentUser.phone || '');
+      setCardholderName((prev) => prev || currentUser.displayName || '');
     }
   }, [isOpen, currentUser]);
 
@@ -69,6 +88,28 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose, n
 
   if (!isOpen) return null;
 
+  const formatCardNumber = (raw: string) =>
+    raw
+      .replace(/\D/g, '')
+      .slice(0, 16)
+      .replace(/(.{4})/g, '$1 ')
+      .trim();
+
+  const formatExpiry = (raw: string) => {
+    const digits = raw.replace(/\D/g, '').slice(0, 4);
+    if (digits.length >= 3) {
+      return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+    }
+    return digits;
+  };
+
+  const detectCardBrand = (digits: string) => {
+    if (digits.startsWith('4')) return 'Visa';
+    if (/^5[1-5]/.test(digits)) return 'Mastercard';
+    if (/^3[47]/.test(digits)) return 'Amex';
+    return 'Card';
+  };
+
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     setCheckoutError(null);
@@ -81,9 +122,49 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose, n
       return;
     }
 
+    const digitsOnly = cardNumber.replace(/\D/g, '');
+    const expiryClean = cardExpiry.replace(/\D/g, '');
+    const cvcClean = cardCvc.replace(/\D/g, '');
+
+    if (paymentMethod === 'stripe_sim') {
+      if (!cardholderName.trim()) {
+        setCheckoutError('Enter a name on card for the Stripe test simulation.');
+        return;
+      }
+      if (digitsOnly.length < 15 || digitsOnly.length > 16) {
+        setCheckoutError('Enter a valid 15–16 digit test card number (e.g. 4242 4242 4242 4242).');
+        return;
+      }
+      if (expiryClean.length !== 4 || Number(expiryClean.slice(0, 2)) < 1 || Number(expiryClean.slice(0, 2)) > 12) {
+        setCheckoutError('Enter a valid expiry date in MM/YY format.');
+        return;
+      }
+      if (cvcClean.length < 3 || cvcClean.length > 4) {
+        setCheckoutError('Enter a valid 3–4 digit test CVC.');
+        return;
+      }
+    }
+
     setLoading(true);
+    setSimProcessingStage(
+      paymentMethod === 'stripe_sim'
+        ? 'Authorizing simulated Stripe test payment...'
+        : 'Submitting order request...'
+    );
 
     try {
+      if (paymentMethod === 'stripe_sim') {
+        await new Promise((resolve) => setTimeout(resolve, 1100));
+        if (digitsOnly.endsWith('0002')) {
+          setCheckoutError(
+            'Your card was declined (simulated Stripe test decline). Use test card 4242 4242 4242 4242 or switch to Invoice Request.'
+          );
+          setSimProcessingStage(null);
+          setLoading(false);
+          return;
+        }
+      }
+
       const shippingAddress: ShippingAddress = {
         fullName,
         addressLine1,
@@ -119,7 +200,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose, n
         tax,
         total: finalTotal,
         status: 'PENDING',
-        paymentStatus: 'PENDING',
+        paymentStatus: paymentMethod === 'stripe_sim' ? 'PAID' : 'PENDING',
         partnerId: activeReferral?.partnerId,
         partnerSlug: activeReferral?.partnerSlug,
         partnerName: activeReferral?.partnerName,
@@ -133,18 +214,33 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose, n
 
       const created = await dbService.createOrder(orderData);
       analyticsService.trackOrderRequestSubmitted(created.orderNumber, created.total, created.partnerSlug);
+
+      const simId =
+        paymentMethod === 'stripe_sim'
+          ? `pi_test_${globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`
+          : `inv_req_${created.orderNumber}`;
+
+      setSimReceipt({
+        method: paymentMethod,
+        transactionId: simId,
+        brand: paymentMethod === 'stripe_sim' ? detectCardBrand(digitsOnly) : 'Invoice',
+        last4: paymentMethod === 'stripe_sim' ? digitsOnly.slice(-4) : '',
+        paidSimulated: paymentMethod === 'stripe_sim'
+      });
       setCompletedOrder(created);
       clearCart();
     } catch (err) {
       console.error('Failed to create order', err);
       setCheckoutError('Unable to finalize order right now. Please try again.');
     } finally {
+      setSimProcessingStage(null);
       setLoading(false);
     }
   };
 
   const handleFinish = () => {
     setCompletedOrder(null);
+    setSimReceipt(null);
     onClose();
     navigate('customer-portal');
   };
@@ -171,7 +267,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose, n
 
             <div>
               <span className="inline-block px-3 py-1 rounded-full bg-[#c5a059] text-[#fffdfb] text-xs font-semibold uppercase tracking-wider mb-2">
-                Order Request Submitted
+                {simReceipt?.paidSimulated ? 'Payment Simulated • Test Mode' : 'Order Request Submitted'}
               </span>
               <h2 className="font-serif text-2xl text-[#0c2340] font-bold">
                 Thank You, {completedOrder.customerName}
@@ -181,20 +277,42 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose, n
               </p>
             </div>
 
-            {/* Cold Chain Badge */}
-            <div className="bg-[#f6f4ee] rounded-xl p-4 border border-[#dfd7c7] text-left flex items-start gap-3">
-              <span className="material-symbols-outlined text-[#c5a059] text-[24px]">ac_unit</span>
-              <div className="text-xs">
-                <p className="font-semibold text-[#0c2340]">Fulfillment Pending</p>
-                <p className="text-[#5a6b7c] mt-0.5">
-                  No payment is collected at this stage. The order request is pending review; the team will confirm an invoice and next steps before fulfillment.
-                </p>
-                {completedOrder.partnerName && (
-                  <p className="mt-2 text-[#c5a059] font-medium flex items-center gap-1">
-                    <span className="material-symbols-outlined text-[14px]">store</span>
-                    Attributed to partner: {completedOrder.partnerName}
+            {/* Payment & Cold Chain Receipt Box */}
+            <div className="bg-[#f6f4ee] rounded-xl p-4 border border-[#dfd7c7] text-left space-y-3">
+              {simReceipt?.paidSimulated ? (
+                <div className="flex items-start gap-3 pb-3 border-b border-[#dfd7c7]/70">
+                  <span className="material-symbols-outlined text-emerald-700 text-[22px]">credit_score</span>
+                  <div className="text-xs min-w-0">
+                    <p className="font-semibold text-[#0c2340]">
+                      Simulated Stripe Payment Approved ({simReceipt.brand} •••• {simReceipt.last4})
+                    </p>
+                    <p className="text-[#5a6b7c] mt-0.5 break-all">
+                      Test Transaction ID: <code className="font-mono text-[#0c2340]">{simReceipt.transactionId}</code>
+                    </p>
+                    <p className="text-[11px] text-[#5a6b7c] mt-0.5">
+                      Simulation only — no real card was charged or stored.
+                    </p>
+                  </div>
+                </div>
+              ) : null}
+              <div className="flex items-start gap-3">
+                <span className="material-symbols-outlined text-[#c5a059] text-[24px]">ac_unit</span>
+                <div className="text-xs">
+                  <p className="font-semibold text-[#0c2340]">
+                    {simReceipt?.paidSimulated ? 'Queued for Cold-Chain Dispatch' : 'Fulfillment Pending'}
                   </p>
-                )}
+                  <p className="text-[#5a6b7c] mt-0.5">
+                    {simReceipt?.paidSimulated
+                      ? 'Your test order is recorded in the portal and queued for fulfillment review and tracking updates.'
+                      : 'No payment is collected at this stage. The order request is pending review; the team will confirm an invoice and next steps before fulfillment.'}
+                  </p>
+                  {completedOrder.partnerName && (
+                    <p className="mt-2 text-[#c5a059] font-medium flex items-center gap-1">
+                      <span className="material-symbols-outlined text-[14px]">store</span>
+                      Attributed to partner: {completedOrder.partnerName}
+                    </p>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -383,16 +501,169 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose, n
                 </div>
               </div>
 
-              {/* Payment Section */}
-              <div className="pt-2 border-t border-[#dfd7c7]/60">
-                <h3 className="text-xs uppercase font-bold tracking-wider text-[#5a6b7c] mb-3 flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-[16px] text-[#c5a059]">credit_card</span>
-                  2. Payment
-                </h3>
-                <div className="bg-[#f6f4ee] p-4 rounded-xl border border-[#dfd7c7] text-xs text-[#0c2340]">
-                  Order request only: no payment is collected here. Submitting records a request for review; the team will confirm an invoice and next steps before fulfillment.
-                  {coldChainNotice && <p className="mt-2 text-[#5a6b7c]">{coldChainNotice}</p>}
+              {/* Payment Section (Stripe Test Mode Simulation) */}
+              <div className="pt-2 border-t border-[#dfd7c7]/60 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs uppercase font-bold tracking-wider text-[#5a6b7c] flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-[16px] text-[#c5a059]">credit_card</span>
+                    2. Payment Method
+                  </h3>
+                  <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold uppercase tracking-wider">
+                    Stripe Test Simulation
+                  </span>
                 </div>
+
+                {/* Method Toggle */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaymentMethod('stripe_sim');
+                      setCheckoutError(null);
+                    }}
+                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                      paymentMethod === 'stripe_sim'
+                        ? 'bg-[#0c2340] text-white border-[#0c2340]'
+                        : 'bg-white text-[#0c2340] border-[#dfd7c7] hover:border-[#c5a059]'
+                    }`}
+                  >
+                    <span className="font-semibold block">Card (Simulated Stripe)</span>
+                    <span className={`text-[10px] block mt-0.5 ${paymentMethod === 'stripe_sim' ? 'text-[#dfd7c7]' : 'text-[#5a6b7c]'}`}>
+                      Test card flow • No real charge
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaymentMethod('invoice');
+                      setCheckoutError(null);
+                    }}
+                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                      paymentMethod === 'invoice'
+                        ? 'bg-[#0c2340] text-white border-[#0c2340]'
+                        : 'bg-white text-[#0c2340] border-[#dfd7c7] hover:border-[#c5a059]'
+                    }`}
+                  >
+                    <span className="font-semibold block">Invoice Request</span>
+                    <span className={`text-[10px] block mt-0.5 ${paymentMethod === 'invoice' ? 'text-[#dfd7c7]' : 'text-[#5a6b7c]'}`}>
+                      Submit now • Confirm before dispatch
+                    </span>
+                  </button>
+                </div>
+
+                {paymentMethod === 'stripe_sim' ? (
+                  <div className="bg-[#f6f4ee] p-4 rounded-xl border border-[#dfd7c7] space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-[#0c2340]">
+                        Simulated Card Checkout (Demo Only)
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCardNumber('4242 4242 4242 4242');
+                            setCardExpiry('12/28');
+                            setCardCvc('424');
+                            setCheckoutError(null);
+                          }}
+                          className="px-2 py-1 rounded-md bg-white border border-[#dfd7c7] hover:border-emerald-600 text-[10px] font-semibold text-emerald-700 cursor-pointer"
+                        >
+                          Use Success 4242
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCardNumber('4000 0000 0000 0002');
+                            setCardExpiry('12/28');
+                            setCardCvc('002');
+                            setCheckoutError(null);
+                          }}
+                          className="px-2 py-1 rounded-md bg-white border border-[#dfd7c7] hover:border-red-600 text-[10px] font-semibold text-red-700 cursor-pointer"
+                        >
+                          Use Decline 0002
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="sm:col-span-2">
+                        <label className="block text-[#5a6b7c] font-medium mb-1">Name on Test Card</label>
+                        <input
+                          type="text"
+                          value={cardholderName}
+                          onChange={(e) => setCardholderName(e.target.value)}
+                          placeholder="Jane Doe"
+                          className="w-full px-3 py-2 rounded-lg bg-white border border-[#dfd7c7] text-[#0c2340] focus:outline-[#c5a059]"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block text-[#5a6b7c] font-medium mb-1">Test Card Number</label>
+                        <div className="relative">
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="off"
+                            value={cardNumber}
+                            onChange={(e) => setCardNumber(formatCardNumber(e.target.value))}
+                            placeholder="4242 4242 4242 4242"
+                            className="w-full pl-3 pr-16 py-2 rounded-lg bg-white border border-[#dfd7c7] font-mono text-[#0c2340] focus:outline-[#c5a059]"
+                          />
+                          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-bold uppercase text-[#5a6b7c]">
+                            {detectCardBrand(cardNumber.replace(/\D/g, ''))}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[#5a6b7c] font-medium mb-1">Expiry</label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="off"
+                            value={cardExpiry}
+                            onChange={(e) => setCardExpiry(formatExpiry(e.target.value))}
+                            placeholder="MM/YY"
+                            className="w-full px-3 py-2 rounded-lg bg-white border border-[#dfd7c7] font-mono text-[#0c2340] focus:outline-[#c5a059]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[#5a6b7c] font-medium mb-1">CVC</label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="off"
+                            maxLength={4}
+                            value={cardCvc}
+                            onChange={(e) => setCardCvc(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                            placeholder="424"
+                            className="w-full px-3 py-2 rounded-lg bg-white border border-[#dfd7c7] font-mono text-[#0c2340] focus:outline-[#c5a059]"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[#5a6b7c] font-medium mb-1">Billing ZIP</label>
+                        <input
+                          type="text"
+                          autoComplete="off"
+                          value={billingZip}
+                          onChange={(e) => setBillingZip(e.target.value)}
+                          placeholder="10001"
+                          className="w-full px-3 py-2 rounded-lg bg-white border border-[#dfd7c7] text-[#0c2340] focus:outline-[#c5a059]"
+                        />
+                      </div>
+                    </div>
+
+                    <p className="text-[11px] text-[#5a6b7c]">
+                      Simulated Stripe test mode only — no real card is charged, transmitted, or stored. Do not enter a real card number.
+                      {coldChainNotice && <span className="block mt-1">{coldChainNotice}</span>}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="bg-[#f6f4ee] p-4 rounded-xl border border-[#dfd7c7] text-xs text-[#0c2340]">
+                    Order request only: no payment is collected here. Submitting records a request for review; the team will confirm an invoice and next steps before fulfillment.
+                    {coldChainNotice && <p className="mt-2 text-[#5a6b7c]">{coldChainNotice}</p>}
+                  </div>
+                )}
               </div>
 
               {/* Clinical Compliance Checkbox */}
@@ -470,12 +741,18 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose, n
                 {loading ? (
                   <span className="flex items-center gap-2">
                     <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
-                    Submitting order request...
+                    {simProcessingStage || 'Processing...'}
                   </span>
                 ) : (
                   <>
-                    <span className="material-symbols-outlined text-[18px]">verified_user</span>
-                    <span>Submit Order Request (${finalTotal.toFixed(2)})</span>
+                    <span className="material-symbols-outlined text-[18px]">
+                      {paymentMethod === 'stripe_sim' ? 'lock' : 'verified_user'}
+                    </span>
+                    <span>
+                      {paymentMethod === 'stripe_sim'
+                        ? `Pay $${finalTotal.toFixed(2)} (Stripe Test)`
+                        : `Submit Order Request ($${finalTotal.toFixed(2)})`}
+                    </span>
                   </>
                 )}
               </button>
